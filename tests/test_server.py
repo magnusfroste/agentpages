@@ -25,6 +25,17 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 opener = urllib.request.build_opener(NoRedirect)
+ADVICE = ("search:", "share:", "link:")
+
+
+def own(warnings):
+    """The warnings about how the site is built, without the search and share advice test_seo.py covers."""
+    return [w for w in warnings if not w.startswith(ADVICE)]
+
+
+def first_line(text):
+    """An upload prints the link, then any warnings."""
+    return text.splitlines()[0] if text else text
 
 
 class Harness(unittest.TestCase):
@@ -201,7 +212,7 @@ class Server(Harness):
     def test_root_paths_get_a_warning(self):
         out = self.ok("publish_site", {"html": '<script src="/assets/a.js"></script>'})
         self.assertIn("relative", out["warnings"][0])
-        self.assertEqual(self.ok("publish_site", {"html": '<script src="a.js"></script><img src="//x.org/a.png">'})["warnings"], [])
+        self.assertEqual(own(self.ok("publish_site", {"html": '<script src="a.js"></script><img src="//x.org/a.png">'})["warnings"]), [])
 
     def test_unchanged_files_are_not_sent_twice(self):
         s = self.ok("publish_site", {"html": "x"})["site"]
@@ -449,7 +460,7 @@ class Server(Harness):
         path = self.upload_path(folder="/opt/data/my game", title="Spelet")
         code, text = self.post(path, self.tar({"./index.html": b"<h1>game</h1>", "./content/a.js": b"x"}))
         self.assertEqual(code, 200, text)
-        url = text.strip()
+        url = first_line(text)
         self.assertRegex(url, r"^https://pages\.example\.com/[a-z]+-[a-z]+-[0-9a-f]{6}/$")
         site = url.rstrip("/").rsplit("/", 1)[1]
         self.assertEqual(self.http(f"/{site}/")[1], b"<h1>game</h1>")
@@ -460,7 +471,7 @@ class Server(Harness):
         self.assertIn("-C '/opt/data/my game; rm -rf x' .", self.ok("publish_folder", {"folder": "/opt/data/my game; rm -rf x"})["command"])
 
     def test_a_folder_updates_the_same_link(self):
-        site = self.post(self.upload_path(), self.tar({"index.html": b"one"}))[1].strip().rstrip("/").rsplit("/", 1)[1]
+        site = first_line(self.post(self.upload_path(), self.tar({"index.html": b"one"}))[1]).rstrip("/").rsplit("/", 1)[1]
         code, text = self.post(self.upload_path(site=site), self.tar({"index.html": b"two"}))
         self.assertEqual(code, 200, text)
         self.assertEqual(self.http(f"/{site}/")[1], b"two")
@@ -489,7 +500,7 @@ class Server(Harness):
 
     def test_hidden_files_links_and_node_modules_stay_out(self):
         tree = {"index.html": b"i", ".env": b"SECRET", ".git/config": b"x", "node_modules/a/b.js": b"x", "ok.js": b"y"}
-        url = self.post(self.upload_path(), self.tar(tree, links=[("passwd", "/etc/passwd")]))[1].strip()
+        url = first_line(self.post(self.upload_path(), self.tar(tree, links=[("passwd", "/etc/passwd")]))[1])
         site = url.rstrip("/").rsplit("/", 1)[1]
         self.assertEqual(set(self.ok("read_site", {"site": site})["paths"]), {"index.html", "ok.js"})
 
@@ -501,7 +512,7 @@ class Server(Harness):
     def test_a_single_page_can_be_uploaded(self):
         code, text = self.post(self.upload_path(), b"<!doctype html><h1>one file</h1>")
         self.assertEqual(code, 200, text)
-        self.assertEqual(self.http("/" + text.strip().rstrip("/").rsplit("/", 1)[1] + "/")[1], b"<!doctype html><h1>one file</h1>")
+        self.assertEqual(self.http("/" + first_line(text).rstrip("/").rsplit("/", 1)[1] + "/")[1], b"<!doctype html><h1>one file</h1>")
 
     def test_nothing_or_rubbish_is_not_published(self):
         for body in (b"", b"not an archive"):
@@ -622,7 +633,7 @@ class SiteDomain(Harness):
         out = self.ok("publish_site", {"site": "snake", "files": {"index.html": '<script src="/assets/game.js"></script>',
                                                                    "assets/game.js": "go()"}})
         self.assertEqual(out["url"], "https://snake.pages.example.com/")
-        self.assertEqual(out["warnings"], [], "a root path is the site's own file on its own host")
+        self.assertEqual(own(out["warnings"]), [], "a root path is the site's own file on its own host")
         self.assertEqual(self.on("snake")[:2], (200, b'<script src="/assets/game.js"></script>'))
         code, body, headers = self.on("snake", "/assets/game.js")
         self.assertEqual((code, body, headers["Content-Type"]), (200, b"go()", "text/javascript; charset=utf-8"))
@@ -670,12 +681,12 @@ class SiteDomain(Harness):
         self.assertEqual(self.http(f"/{out['site']}/")[1], b"anon")
         self.assertEqual(self.on(out["site"])[0], 404)
         warned = self.ok("publish_site", {"html": '<img src="/logo.png">'}, key=None)["warnings"]
-        self.assertEqual(len(warned), 1)
+        self.assertEqual(len(own(warned)), 1)
 
     def test_a_folder_upload_prints_the_new_host(self):
         path = self.upload_path(site="game")
         code, text = self.post(path, self.tar({"index.html": b"<link href='/style.css'>", "style.css": b"x"}))
-        self.assertEqual((code, text), (200, "https://game.pages.example.com/\n"))
+        self.assertEqual((code, first_line(text)), (200, "https://game.pages.example.com/"))
 
     def test_www_is_not_a_site_name(self):
         self.assertIn("reserved", self.refused("publish_site", {"html": "x", "site": "www"}))

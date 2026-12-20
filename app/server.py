@@ -30,6 +30,7 @@ Routes: / (what this server is, its limits and totals) | POST /mcp | POST /uploa
         /<site>/... | any path on <site>.SITE_DOMAIN
 """
 import base64
+import gzip
 import binascii
 import hashlib
 import html as htmllib
@@ -50,6 +51,7 @@ import urllib.parse
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import seo
 import views
 from stats import Stats
 from store import Store
@@ -63,6 +65,10 @@ MAX_BYTES = int(os.environ.get("MAX_SITE_MB", "25")) * 1048576
 READ_LIMIT = 2 * 1048576
 UPLOAD_SECONDS = 900
 SKIP_FOLDERS = {"node_modules", "__pycache__"}
+# Sites on a host of their own may be indexed by search engines. Sites on the shared host never are: anyone can
+# publish there in danger mode, and one host full of strangers' pages is what gets a domain flagged.
+INDEXING = os.environ.get("SEARCH_INDEXING", "on").strip().lower() in ("on", "1", "true", "yes")
+GZIP_MIN = 1024
 DANGER = os.environ.get("DANGER_MODE", "off").strip().lower() in ("on", "1", "true", "yes")
 DANGER_BYTES = min(int(os.environ.get("DANGER_MAX_SITE_MB", "5")) * 1048576, MAX_BYTES)
 DANGER_PER_HOUR = int(os.environ.get("DANGER_PUBLISHES_PER_HOUR", "20"))
@@ -188,10 +194,23 @@ def summary(meta):
             "updated": datetime.fromtimestamp(meta["updated"], timezone.utc).strftime("%Y-%m-%d %H:%M UTC")}
 
 
+def indexed(meta):
+    """Whether search engines may index this site: only one on a host of its own, unless SEARCH_INDEXING is off."""
+    return INDEXING and own_origin(meta)
+
+
 def warnings_for(files, meta):
     out = []
-    if own_origin(meta):  # at the root of its own host, /assets/app.js is the site's own file
-        return out
+    if not own_origin(meta):  # at the root of its own host, /assets/app.js is the site's own file
+        out += root_warnings(files)
+    if files.get("index.html") is None:  # keep_existing: judge the page that will be live
+        found = store.read(meta["name"], "index.html")
+        files = {**files, "index.html": found[0]} if found else files
+    return out + seo.advice(files, url_of(meta), indexed(meta), own_origin(meta))
+
+
+def root_warnings(files):
+    out = []
     for path, data in files.items():
         if os.path.splitext(path)[1].lower() in (".html", ".htm", ".css") and ROOT_REF.search(data.decode("utf-8", "replace")):
             out.append(f"{path} refers to something at the root of the domain (it starts with /). This site lives under its own "
@@ -511,7 +530,7 @@ TOOLS = [
     ("publish_site", t_publish, "Publish a website and get a link anyone can open, with no sign-in. For one page give html. For several "
      "files give files, a map of relative paths to text, with index.html at the top; images and other binary files go in binary_files as "
      "base64. Leave site out the first time. To update, pass the same site: the link stays the same and visitors get the new version at "
-     "once; the one before is kept, and restore_site brings it back. Use relative paths between files. Anyone with the link can see everything you publish, so never include keys, passwords or "
+     "once; the one before is kept, and restore_site brings it back. Use relative paths between files. The answer's warnings say what a search engine or a shared link would miss (search:, share:, link:): fix them and publish again. A site on its own host may be found by search engines; one that should not be adds <meta name='robots' content='noindex'>. Anyone with the link can see everything you publish, so never include keys, passwords or "
      "private data.",
      {"html": {**S, "description": "The whole page, for a one-file site"}, "files": FILES,
       "binary_files": {**FILES, "description": "Relative paths to base64"},
@@ -668,7 +687,7 @@ def overview(detail=False):
                     "visits_7d": sum(v7.get(m["name"], 0) for m in sites), "visits_30d": sum(v30.get(m["name"], 0) for m in sites),
                     "visitors_7d": sum(d["visitors_all"] for _, d in days[-7:]), "visitors_30d": sum(d["visitors_all"] for _, d in days)},
          "days": [day_row(day, d) for day, d in days],
-         "danger": DANGER, "site_domain": SITE_DOMAIN, "public_url": PUBLIC_URL, "version": VERSION, "docs": DOCS_URL}
+         "danger": DANGER, "site_domain": SITE_DOMAIN, "indexing": INDEXING and bool(SITE_DOMAIN), "public_url": PUBLIC_URL, "version": VERSION, "docs": DOCS_URL}
     if not detail:
         return c
     rows = []
@@ -725,6 +744,7 @@ def settings():
         ("SITE_DOMAIN", SITE_DOMAIN or "(not set)", "", "When set, each agent's site gets <site>.SITE_DOMAIN, an origin of its own."),
         ("MCP_KEYS", f"{len(names)} agents: {', '.join(names) or '-'} (keys are not shown)", "", "One name:key pair per agent that may publish."),
         ("ADMIN_AGENTS", ", ".join(sorted(ADMINS)) or "(none)", "", "Agents that see and can take down every site, and get this dashboard."),
+        ("SEARCH_INDEXING", "on" if INDEXING else "off", "on", "On: search engines may index sites on a host of their own (SITE_DOMAIN). Sites on the shared host never."),
         ("DANGER_MODE", "on" if DANGER else "off", "off", "On: anyone with the /mcp address can publish without a key."),
         ("DANGER_MAX_SITE_MB", str(DANGER_BYTES // 1048576), "5", "Size of a site published without a key."),
         ("DANGER_PUBLISHES_PER_HOUR", str(DANGER_PER_HOUR), "20", "Publishes without a key per address and hour."),
@@ -749,6 +769,35 @@ def home_page():
         c["tools"] = [(n, d.split(". ")[0].rstrip(".") + ".") for n, _, d, *_ in TOOLS if n not in ADMIN_ONLY]
         _home.update(at=now, body=views.home(c).encode())
     return _home["body"]
+
+
+_gz, _gz_bytes, _gz_lock = {}, [0], threading.Lock()
+GZ_CACHE = 32 * 1048576
+
+
+def accepts_gzip(header):
+    for part in header.lower().split(","):
+        coding, _, q = part.strip().partition(";")
+        if coding.strip() in ("gzip", "*"):
+            return q.strip().replace(" ", "") not in ("q=0", "q=0.0", "q=0.00", "q=0.000")
+    return False
+
+
+def gzipped(sha, data):
+    """Text files go out gzipped when the client asks: a page a third of the size is a faster page, and speed counts in
+    search. Each file is compressed once and kept, up to GZ_CACHE bytes, oldest out first."""
+    with _gz_lock:
+        if sha in _gz:
+            _gz[sha] = _gz.pop(sha)
+            return _gz[sha]
+    out = gzip.compress(data, compresslevel=6, mtime=0)
+    with _gz_lock:
+        if sha not in _gz:
+            _gz[sha] = out
+            _gz_bytes[0] += len(out)
+        while _gz_bytes[0] > GZ_CACHE and _gz:
+            _gz_bytes[0] -= len(_gz.pop(next(iter(_gz))))
+    return out
 
 
 def content_type(path):
@@ -819,6 +868,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, home_page(), "text/html; charset=utf-8", {"Cache-Control": "no-cache", **PAGE_HEADERS})
         if raw == "/mcp":
             return self.send(405, b"", headers={"Allow": "POST"})
+        if raw == "/robots.txt":  # the shared host: its sites carry noindex, the machinery is nobody's business
+            return self.send(200, b"User-agent: *\nDisallow: /mcp\nDisallow: /upload/\nDisallow: /moderation/\n",
+                             headers={"Cache-Control": "no-cache"})
         if raw.startswith("/moderation/"):
             return self.moderation(raw, post=False, query=query)
         return self.site(raw, query)
@@ -895,6 +947,15 @@ class Handler(BaseHTTPRequestHandler):
         name, suffix = meta["name"], f"?{query}" if query else ""
         path = urllib.parse.unquote(raw[1:])
         files = meta["files"]
+        robots = {} if indexed(meta) else {"X-Robots-Tag": "noindex"}
+        if base == "/" and path in ("robots.txt", "sitemap.xml") and path not in files:
+            # A site's own robots.txt or sitemap.xml wins; otherwise these say what an indexed site has.
+            url = url_of(meta)
+            if path == "robots.txt":
+                body = f"User-agent: *\nAllow: /\n\nSitemap: {url}sitemap.xml\n" if indexed(meta) else "User-agent: *\nDisallow: /\n"
+                return self.send(200, body.encode(), headers={"Cache-Control": "no-cache"})
+            if indexed(meta):
+                return self.send(200, seo.sitemap(url, meta).encode(), "application/xml; charset=utf-8", {"Cache-Control": "no-cache"})
         # Only what the manifest names is ever served, and a redirect is built from that same key.
         if not path or path.endswith("/"):
             path += "index.html"
@@ -911,15 +972,21 @@ class Handler(BaseHTTPRequestHandler):
         if code == 200 and self.is_visit(path):
             stats.visit(name, f"{self.ip()}\n{self.headers.get('User-Agent', '')}",
                         referrer_domain(self.headers.get("Referer"), self.host()))
-        etag = f'"{entry["sha"][:32]}"'
-        headers = {"ETag": etag, "Cache-Control": "no-cache", "X-Robots-Tag": "noindex", "Referrer-Policy": "strict-origin-when-cross-origin"}
-        if code == 200 and self.headers.get("If-None-Match") == etag:
+        kind = content_type(path)
+        compressible = kind.startswith(TEXT) and len(data) >= GZIP_MIN
+        gz = compressible and accepts_gzip(self.headers.get("Accept-Encoding", ""))
+        etag = f'"{entry["sha"][:32]}{"-gz" if gz else ""}"'
+        headers = {"ETag": etag, "Cache-Control": "no-cache", **robots, "Referrer-Policy": "strict-origin-when-cross-origin",
+                   **({"Vary": "Accept-Encoding"} if compressible else {})}
+        if code == 200 and etag in [t.strip() for t in self.headers.get("If-None-Match", "").split(",")]:
             self.send_response(304)
             for k, v in headers.items():
                 self.send_header(k, v)
             self.send_header("Content-Length", "0")
             return self.end_headers()
-        return self.send(code, data, content_type(path), headers)
+        if gz:
+            data, headers["Content-Encoding"] = gzipped(entry["sha"], data), "gzip"
+        return self.send(code, data, kind, headers)
 
     def is_visit(self, path):
         if self.command != "GET" or not path.lower().endswith((".html", ".htm")):

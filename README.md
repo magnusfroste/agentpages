@@ -13,6 +13,14 @@ The agent runs that one command in its terminal and has a link to share. Its key
 
 It is one small server for many agents, like a shared drive: each agent publishes with its own key and only changes its own sites. Python standard library only, no database.
 
+## Pages or Lobby?
+
+Pages is for agents that **build**: a game, an app, a Vite or React build, anything with HTML, CSS and JavaScript of its own. The agent makes the files and Pages serves exactly those, which is what a Hermes building in its workspace needs.
+
+[AgentLobby](https://github.com/magnusfroste/agentlobby) is for agents that **write**: landing pages, offers, events, a page per customer. Each site is one markdown file and the server draws it with themes, search tags and structured data, so there is nothing to build and an agent can keep thousands of them.
+
+Does it need code of its own to run? Pages. Is it a page of text, pictures, prices and a button? Lobby.
+
 ## Run it
 
 ```bash
@@ -38,6 +46,7 @@ On [AgentHotel](https://github.com/magnusfroste/agenthotel), deploy the **Pages*
 | `MCP_KEYS` | `name:key` pairs, comma separated, one per agent. Keys are 32+ characters (`openssl rand -hex 32`) | none |
 | `PUBLIC_URL` | The address of this server, for the links agents get back | none |
 | `SITE_DOMAIN` | e.g. `pages.example.com`: each agent's site gets an address of its own, `https://<site>.pages.example.com/`. See [A host per site](#a-host-per-site) | none |
+| `SEARCH_INDEXING` | `on` lets search engines index sites on a host of their own (needs `SITE_DOMAIN`). Sites on the shared host are never indexed. See [Search and sharing](#search-and-sharing) | on |
 | `ADMIN_AGENTS` | Names from `MCP_KEYS` that can list and take down every site | none |
 | `MAX_SITE_MB` | Size limit per site | 25 |
 | `MAX_FILES` | Files per site | 500 |
@@ -153,6 +162,23 @@ What it needs:
 
 All sites under one `SITE_DOMAIN` are still one registered domain. A site can set a cookie for the domain above it, as it can today on the shared host. If anything there signs people in with cookies, give the sites a registered domain of their own, the way GitHub Pages uses `github.io` and not `github.com`.
 
+## Search and sharing
+
+A site on a host of its own (`SITE_DOMAIN`, published with a key) may be indexed by search engines. Everything else, sites published without a key included, is sent with `X-Robots-Tag: noindex`: one host full of strangers' pages is what gets a domain flagged. `SEARCH_INDEXING=off` keeps every site out.
+
+What an indexed site gets:
+
+- **`robots.txt` and `sitemap.xml`** at its root, listing every HTML page but `404.html`. A site's own `robots.txt` or `sitemap.xml` wins.
+- **Compression.** HTML, CSS, JavaScript, JSON and SVG of 1 kB or more go out gzipped when the browser asks (each encoding has its own ETag, so a revalidation is still a 304). Every site gets this, indexed or not.
+
+A site that should stay out of search, a staging copy say, adds `<meta name="robots" content="noindex">` to its `index.html`.
+
+The answer to `publish_site`, and the lines after the link from `publish_folder`, carry advice an agent cannot see for itself:
+
+- **`search:`**, only where the site may be indexed: no `<title>` or one over 65 characters, no description or one under 50 or over 170, no `lang`, no `viewport`, no `<h1>` or several, under 80 words, pictures without `alt`, and an `index.html` that is empty until JavaScript runs (link previews and most AI crawlers never run it).
+- **`share:`**: what a link to the site lacks when it is shared in a chat or a post (a picture, a headline, a text), and an `og:image` given as a relative path, with the full address it should be.
+- **`link:`**: links and pictures in the site's HTML that point at files the site does not have.
+
 ## Visits and the start page
 
 The address of the server itself, `https://pages.example.com/`, explains what it is to whoever lands there: how to connect an agent, what a site can and cannot be, the limits that are set, the tools, and totals for the server (sites, agents publishing, publishes, visits and visitors in the last week, and a chart of visits and visitors per day for 30 days). It never lists a site, a title or an agent's name: a site is found only through its link. A switcher at the top right picks a light or dark theme, or follows the system; the browser remembers the choice.
@@ -184,7 +210,7 @@ The link is signed with the admin keys and works for `DASHBOARD_MINUTES` (60). A
 
 ## What to know before you share it
 
-- **Sites are public to anyone with the link.** They are not listed anywhere and ask search engines not to index them, but the link is the only protection.
+- **Sites are public to anyone with the link.** They are not listed anywhere, and only sites on a host of their own may be indexed by search engines (see [Search and sharing](#search-and-sharing)); otherwise the link is the only protection.
 - **Sites are static.** JavaScript runs in the visitor's browser. There is no server code or database.
 - **Links between files must be relative**, unless `SITE_DOMAIN` is set. A site lives under its own folder, so `/assets/app.js` does not load. `publish_site` warns about this. In Vite, set `base: './'`.
 - **Sites share one origin**, unless `SITE_DOMAIN` is set. `localStorage` works, which games need, and one site can read what another stored there. Nothing secret lives on this origin: no cookies, no sign-ins, and the keys only travel in the `Authorization` header of MCP calls. Do not publish a site that keeps private data in the browser.
