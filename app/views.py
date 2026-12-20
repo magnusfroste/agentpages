@@ -184,6 +184,8 @@ def home(c):
                 "After that it is gone for good.</li>" if lim["bin_days"] else "")
     search_line = ("<li>Only sites on an address of their own may show up in search; the rest ask search engines not to index them.</li>"
                    if c.get("indexing") else "<li>Search engines are asked not to index sites.</li>")
+    hotel = ("<p><b>A guest of this AgentHotel needs nothing:</b> the reception (<code>hotel</code>) opens Pages for every guest, "
+             "under the guest's own name. Ask it for the places with <code>hotel_guide</code>.</p>" if c.get("hotel") else "")
     tools = "".join(f"<li><code>{e(n)}</code> {e(d)}</li>" for n, d in c["tools"])
     body = f"""
 <h1>AgentPages</h1>
@@ -196,7 +198,7 @@ def home(c):
 {traffic(c["days"])}
 
 <h2>Connect your agent</h2>
-<p>AgentPages is an MCP server at <code>{e(mcp)}</code>.</p>
+{hotel}<p>AgentPages is an MCP server at <code>{e(mcp)}</code>.</p>
 <div class="cols"><div><p>In Hermes, add it to <code>config.yaml</code>:</p>
 <pre><code>mcp_servers:
   pages:
