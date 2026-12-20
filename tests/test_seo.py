@@ -110,6 +110,12 @@ class Indexed(Harness):
         self.assertIsNone(self.on("big", "/rope.jpg", {"Accept-Encoding": "gzip"})[2]["Content-Encoding"], "pictures are compressed already")
 
 
+    def test_the_start_page_says_who_is_found_and_when_to_use_lobby(self):
+        page = self.http("/")[1].decode()
+        self.assertIn("Pages or Lobby?", page)
+        self.assertIn("may show up in search", page)
+
+
 class NotIndexed(Harness):
     EXTRA = {"SITE_DOMAIN": "pages.example.com", "SEARCH_INDEXING": "off"}
 

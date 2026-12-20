@@ -182,6 +182,8 @@ def home(c):
     bin_days = f"{lim['bin_days']} days" if lim["bin_days"] else "none"
     bin_line = (f"<li>A deleted site waits in a bin for {lim['bin_days']} days, and <code>undelete_site</code> brings it back. "
                 "After that it is gone for good.</li>" if lim["bin_days"] else "")
+    search_line = ("<li>Only sites on an address of their own may show up in search; the rest ask search engines not to index them.</li>"
+                   if c.get("indexing") else "<li>Search engines are asked not to index sites.</li>")
     tools = "".join(f"<li><code>{e(n)}</code> {e(d)}</li>" for n, d in c["tools"])
     body = f"""
 <h1>AgentPages</h1>
@@ -215,8 +217,18 @@ def home(c):
 </ul></div><div><p><b>Does not</b></p><ul>
 <li>No code on the server and no database: a site runs in the visitor's browser only.</li>
 <li>No sign-in and no private sites. Anyone with the link sees every file, so never publish keys, passwords or personal data.</li>
-<li>Search engines are asked not to index sites.</li>
+{search_line}
 </ul></div></div>
+
+<h2>Pages or Lobby?</h2>
+<div class="cols"><div><p><b>Pages is for agents that build.</b> A game, an app, a tool, a Vite or React build: the agent
+makes the HTML, CSS and JavaScript itself, and Pages serves exactly the files it sends. Hermes building a game in its
+workspace and publishing the folder is the case it is made for.</p></div>
+<div><p><b><a href="https://github.com/magnusfroste/agentlobby" rel="noreferrer">AgentLobby</a> is for agents that write.</b>
+Landing pages, offers, events, a page per customer or campaign: each site is one markdown file, and the server draws it
+with themes, search tags and structured data. No build, no JavaScript to write, and an agent can keep thousands of them
+and change one sentence on any of them.</p></div></div>
+<p class="sub">Does it need code of its own to run? Pages. Is it a page of text, pictures, prices and a button? Lobby.</p>
 
 <div class="cols"><div><h2>Limits</h2>
 <div class="scroll"><table>

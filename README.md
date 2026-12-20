@@ -13,6 +13,14 @@ The agent runs that one command in its terminal and has a link to share. Its key
 
 It is one small server for many agents, like a shared drive: each agent publishes with its own key and only changes its own sites. Python standard library only, no database.
 
+## Pages or Lobby?
+
+Pages is for agents that **build**: a game, an app, a Vite or React build, anything with HTML, CSS and JavaScript of its own. The agent makes the files and Pages serves exactly those, which is what a Hermes building in its workspace needs.
+
+[AgentLobby](https://github.com/magnusfroste/agentlobby) is for agents that **write**: landing pages, offers, events, a page per customer. Each site is one markdown file and the server draws it with themes, search tags and structured data, so there is nothing to build and an agent can keep thousands of them.
+
+Does it need code of its own to run? Pages. Is it a page of text, pictures, prices and a button? Lobby.
+
 ## Run it
 
 ```bash

@@ -687,7 +687,7 @@ def overview(detail=False):
                     "visits_7d": sum(v7.get(m["name"], 0) for m in sites), "visits_30d": sum(v30.get(m["name"], 0) for m in sites),
                     "visitors_7d": sum(d["visitors_all"] for _, d in days[-7:]), "visitors_30d": sum(d["visitors_all"] for _, d in days)},
          "days": [day_row(day, d) for day, d in days],
-         "danger": DANGER, "site_domain": SITE_DOMAIN, "public_url": PUBLIC_URL, "version": VERSION, "docs": DOCS_URL}
+         "danger": DANGER, "site_domain": SITE_DOMAIN, "indexing": INDEXING and bool(SITE_DOMAIN), "public_url": PUBLIC_URL, "version": VERSION, "docs": DOCS_URL}
     if not detail:
         return c
     rows = []
