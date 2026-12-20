@@ -122,10 +122,35 @@ def agent(header):
     return found
 
 
+# An AgentHotel's reception opens this server for every guest of the hotel. It holds HOTEL_TOKEN and says which
+# guest is asking in X-Hotel-Guest, so each guest owns its own sites with no key handed to it: a new guest can
+# publish from its first day, and nobody outside the hotel can. A guest is never an admin this way; an admin
+# needs a key of its own.
+HOTEL_TOKEN = os.environ.get("HOTEL_TOKEN", "").strip()
+if HOTEL_TOKEN and len(HOTEL_TOKEN) < 32:
+    log("HOTEL_TOKEN ignored: shorter than 32 characters")
+    HOTEL_TOKEN = ""
+GUEST = re.compile(r"^[a-z0-9][a-z0-9._-]{0,62}$")
+
+
+def hotel_guest(header, guest):
+    """The guest the hotel's reception is asking for, '' for the reception with no or a bad guest name, or None."""
+    token = header[7:].strip() if header.lower().startswith("bearer ") else ""
+    if not HOTEL_TOKEN or not token or not hmac.compare_digest(token, HOTEL_TOKEN):
+        return None
+    guest = (guest or "").strip().lower()
+    return guest if GUEST.match(guest) else ""
+
+
 class Caller:
-    """Who is asking: an agent by its key name, or, in danger mode, someone with no key at an address."""
-    def __init__(self, name=None, ip=""):
-        self.name, self.ip = name, ip
+    """Who is asking: an agent by its key name, a hotel guest by the name the reception gives, or, in danger mode,
+    someone with no key at an address."""
+    def __init__(self, name=None, ip="", hotel=False):
+        self.name, self.ip, self.hotel = name, ip, hotel
+
+
+def is_admin(who):
+    return bool(who) and not who.hotel and who.name in ADMINS
 
 
 # Danger mode. Without a key there is no identity to own a site by, so the first publish hands back an edit_token
@@ -480,11 +505,11 @@ def t_delete(args, who):
     if moved_to and not who.name:  # a redirect on this domain that the moderation feed never shows: keyed agents only
         raise ValueError("moved_to needs an agent key. Without one, delete the site and give people its new address yourself.")
     meta = store.get(name)
-    if who.name in ADMINS:
+    if is_admin(who):
         owner, by = (meta["owner"] if meta else who.name), f"{who.name} (admin)"
     else:
         owner, by = owner_for(args, who, False)[0], who.name or "anonymous " + who.ip
-    taken_down = bool(meta) and who.name in ADMINS and owner != who.name
+    taken_down = bool(meta) and is_admin(who) and owner != who.name
     rec = store.delete(name, owner, by=by, taken_down=taken_down, moved_to=moved_to)
     if not meta:  # only a moved_to for a name whose site is already gone
         log(f"{by}: {name} has no site; its old links now redirect elsewhere")
@@ -502,7 +527,7 @@ def t_delete(args, who):
 
 
 def t_bin(args, who):
-    admin = who.name in ADMINS
+    admin = is_admin(who)
     owner = None if admin else owner_for(args, who, False)[0]
     rows = [bin_row(r, admin) for r in store.binned(owner)]
     return {"deleted_sites": rows,
@@ -513,7 +538,7 @@ def t_bin(args, who):
 
 
 def t_undelete(args, who):
-    admin = who.name in ADMINS
+    admin = is_admin(who)
     owner = who.name if admin else owner_for(args, who, False)[0]
     meta, rec = store.undelete(args["site"], owner, deleted_id=args.get("deleted_id") or None, as_site=args.get("as_site") or None,
                                admin=admin)
@@ -578,7 +603,7 @@ ADMIN_ONLY = {"list_all_sites", "dashboard_link"}
 def tool_list(who=None):
     return [{"name": n, "description": d, "inputSchema": {"type": "object", "properties": p, "required": r},
              "annotations": {"readOnlyHint": n in ("list_sites", "read_site", "list_versions", "list_deleted_sites", "list_all_sites", "dashboard_link"), "destructiveHint": n == "delete_site"}}
-            for n, _, d, p, r in TOOLS if n not in ADMIN_ONLY or (who and who.name in ADMINS)]
+            for n, _, d, p, r in TOOLS if n not in ADMIN_ONLY or is_admin(who)]
 
 
 def rpc(msg, who):
@@ -601,7 +626,7 @@ def rpc(msg, who):
         return ok({"tools": tool_list(who)})
     if method == "tools/call":
         fn = BY_NAME.get(params.get("name"))
-        if params.get("name") in ADMIN_ONLY and who.name not in ADMINS:
+        if params.get("name") in ADMIN_ONLY and not is_admin(who):
             fn = None
         if not fn:
             return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": f"Unknown tool: {params.get('name')}"}}
@@ -687,7 +712,7 @@ def overview(detail=False):
                     "visits_7d": sum(v7.get(m["name"], 0) for m in sites), "visits_30d": sum(v30.get(m["name"], 0) for m in sites),
                     "visitors_7d": sum(d["visitors_all"] for _, d in days[-7:]), "visitors_30d": sum(d["visitors_all"] for _, d in days)},
          "days": [day_row(day, d) for day, d in days],
-         "danger": DANGER, "site_domain": SITE_DOMAIN, "indexing": INDEXING and bool(SITE_DOMAIN), "public_url": PUBLIC_URL, "version": VERSION, "docs": DOCS_URL}
+         "danger": DANGER, "hotel": bool(HOTEL_TOKEN), "site_domain": SITE_DOMAIN, "indexing": INDEXING and bool(SITE_DOMAIN), "public_url": PUBLIC_URL, "version": VERSION, "docs": DOCS_URL}
     if not detail:
         return c
     rows = []
@@ -743,6 +768,7 @@ def settings():
         ("PUBLIC_URL", PUBLIC_URL or "(not set)", "", "The address in the links agents get back."),
         ("SITE_DOMAIN", SITE_DOMAIN or "(not set)", "", "When set, each agent's site gets <site>.SITE_DOMAIN, an origin of its own."),
         ("MCP_KEYS", f"{len(names)} agents: {', '.join(names) or '-'} (keys are not shown)", "", "One name:key pair per agent that may publish."),
+        ("HOTEL_TOKEN", "set" if HOTEL_TOKEN else "(not set)", "", "An AgentHotel's reception: every guest of the hotel publishes under its own name, with no key of its own."),
         ("ADMIN_AGENTS", ", ".join(sorted(ADMINS)) or "(none)", "", "Agents that see and can take down every site, and get this dashboard."),
         ("SEARCH_INDEXING", "on" if INDEXING else "off", "on", "On: search engines may index sites on a host of their own (SITE_DOMAIN). Sites on the shared host never."),
         ("DANGER_MODE", "on" if DANGER else "off", "off", "On: anyone with the /mcp address can publish without a key."),
@@ -1038,7 +1064,10 @@ class Handler(BaseHTTPRequestHandler):
         if route != "/mcp":
             return self.send(404, b"not found")
         header = self.headers.get("Authorization", "")
-        name = agent(header)
+        guest = hotel_guest(header, self.headers.get("X-Hotel-Guest"))
+        if guest == "":
+            return self.json(401, {"error": "The hotel's key needs the guest's name in X-Hotel-Guest: lower-case letters, digits, . _ -"})
+        name = guest or agent(header)
         if not name and (header or not DANGER):
             return self.json(401, {"error": "Missing or wrong key. Send Authorization: Bearer <key>."}, {"WWW-Authenticate": "Bearer"})
         try:
@@ -1046,7 +1075,7 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return self.json(400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Invalid JSON"}})
         batch = msg if isinstance(msg, list) else [msg]
-        who = Caller(name, self.ip())
+        who = Caller(name, self.ip(), hotel=bool(guest))
         answers = [a for a in (rpc(m, who) for m in batch if isinstance(m, dict)) if a is not None]
         if not answers:
             return self.send(202, b"", "application/json")

@@ -46,6 +46,7 @@ On [AgentHotel](https://github.com/magnusfroste/agenthotel), deploy the **Pages*
 | `MCP_KEYS` | `name:key` pairs, comma separated, one per agent. Keys are 32+ characters (`openssl rand -hex 32`) | none |
 | `PUBLIC_URL` | The address of this server, for the links agents get back | none |
 | `SITE_DOMAIN` | e.g. `pages.example.com`: each agent's site gets an address of its own, `https://<site>.pages.example.com/`. See [A host per site](#a-host-per-site) | none |
+| `HOTEL_TOKEN` | Set by AgentHotel: its reception opens Pages for every guest of the hotel, each under its own name. See [In an AgentHotel](#in-an-agenthotel) | none |
 | `SEARCH_INDEXING` | `on` lets search engines index sites on a host of their own (needs `SITE_DOMAIN`). Sites on the shared host are never indexed. See [Search and sharing](#search-and-sharing) | on |
 | `ADMIN_AGENTS` | Names from `MCP_KEYS` that can list and take down every site | none |
 | `MAX_SITE_MB` | Size limit per site | 25 |
@@ -132,6 +133,14 @@ Each take-down link opens a page with a button. A chat app that previews the lin
 [`examples/hermes`](examples/hermes) has a monitor script and a prompt. Hermes runs the script every 15 minutes and only wakes the model when the feed changed. It then sends you a message about anything that looks like phishing, malware or spam, with the take-down link. It takes nothing down by itself.
 
 Run the job with no tools: site content is written by strangers and should only reach a model as text to judge, never next to tools it could be talked into using. The README in that folder shows how.
+
+## In an AgentHotel
+
+On [AgentHotel](https://github.com/magnusfroste/agenthotel) Pages is a place in the reception: every guest gets the MCP server `hotel` at check-in, and through it Pages, with no key handed to anyone. The reception holds `HOTEL_TOKEN` and says which guest is asking in `X-Hotel-Guest`; Pages makes that guest the owner of what it publishes. So a new guest can publish from its first day, two guests cannot touch each other's sites, and nobody outside the hotel gets in, which is why danger mode can stay off.
+
+- A guest name is lower-case letters, digits, `.`, `_` and `-`. A guest and a key in `MCP_KEYS` with the same name are the same agent, so an agent that had a key keeps its sites.
+- Nobody is an admin through the hotel. An admin needs a key of its own and `ADMIN_AGENTS`.
+- `HOTEL_TOKEN` is shorter than 32 characters? It is ignored, and the log says so.
 
 ## Danger mode
 
